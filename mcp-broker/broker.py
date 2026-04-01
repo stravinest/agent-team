@@ -140,6 +140,88 @@ def poll_messages(agent_id: str, interval: int = 5) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
+def create_task(team_id: str, title: str, description: str, assignee: str, scope: str, created_by: str) -> str:
+    '''태스크를 생성하고 생성된 태스크 정보를 JSON으로 반환한다'''
+    conn = get_connection()
+    cursor = conn.execute(
+        'INSERT INTO tasks (team_id, title, description, assignee, scope, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+        (team_id, title, description, assignee, scope, created_by)
+    )
+    task_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    result = {
+        'id': task_id,
+        'title': title,
+        'assignee': assignee,
+        'status': 'pending',
+        'scope': scope,
+    }
+    return json.dumps(result, ensure_ascii=False)
+
+
+def update_task(task_id: int, status: str, result: str = None) -> str:
+    '''태스크 상태를 변경한다. 존재하지 않으면 에러 메시지를 반환한다'''
+    conn = get_connection()
+    now = datetime.now().isoformat()
+
+    if result is not None:
+        conn.execute(
+            'UPDATE tasks SET status = ?, result = ?, updated_at = ? WHERE id = ?',
+            (status, result, now, task_id)
+        )
+    else:
+        conn.execute(
+            'UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?',
+            (status, now, task_id)
+        )
+    conn.commit()
+
+    cursor = conn.execute('SELECT * FROM tasks WHERE id = ?', (task_id,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if row is None:
+        return f'존재하지 않는 태스크: {task_id}'
+
+    return json.dumps(dict(row), ensure_ascii=False)
+
+
+def get_my_tasks(agent_id: str) -> str:
+    '''에이전트에게 할당된 태스크 목록을 JSON으로 반환한다'''
+    conn = get_connection()
+    cursor = conn.execute(
+        'SELECT * FROM tasks WHERE assignee = ? ORDER BY created_at',
+        (agent_id,)
+    )
+    rows = cursor.fetchall()
+    task_list = [dict(row) for row in rows]
+    conn.close()
+    return json.dumps(task_list, ensure_ascii=False)
+
+
+def list_tasks(team_id: str = None, status: str = None) -> str:
+    '''태스크 목록을 JSON으로 반환한다. team_id, status로 필터링할 수 있다'''
+    conn = get_connection()
+    query = 'SELECT * FROM tasks WHERE 1=1'
+    params = []
+
+    if team_id:
+        query += ' AND team_id = ?'
+        params.append(team_id)
+    if status:
+        query += ' AND status = ?'
+        params.append(status)
+
+    query += ' ORDER BY created_at'
+    cursor = conn.execute(query, params)
+    rows = cursor.fetchall()
+    task_list = [dict(row) for row in rows]
+    conn.close()
+    return json.dumps(task_list, ensure_ascii=False)
+
+
 # --- MCP 래퍼 ---
 
 @mcp.tool()
@@ -182,6 +264,30 @@ def mcp_receive_messages(agent_id: str) -> str:
 def mcp_poll_messages(agent_id: str, interval: int = 5) -> str:
     '''메시지 폴링 설정을 변경한다'''
     return poll_messages(agent_id, interval)
+
+
+@mcp.tool()
+def mcp_create_task(team_id: str, title: str, description: str, assignee: str, scope: str, created_by: str) -> str:
+    '''새 태스크를 생성한다'''
+    return create_task(team_id, title, description, assignee, scope, created_by)
+
+
+@mcp.tool()
+def mcp_update_task(task_id: int, status: str, result: str = None) -> str:
+    '''태스크 상태를 변경한다'''
+    return update_task(task_id, status, result)
+
+
+@mcp.tool()
+def mcp_get_my_tasks(agent_id: str) -> str:
+    '''내게 할당된 태스크를 조회한다'''
+    return get_my_tasks(agent_id)
+
+
+@mcp.tool()
+def mcp_list_tasks(team_id: str = None, status: str = None) -> str:
+    '''태스크 목록을 조회한다. team_id, status로 필터링할 수 있다'''
+    return list_tasks(team_id, status)
 
 
 if __name__ == '__main__':
